@@ -1,0 +1,71 @@
+name: Hava360 NOAA keyless hourly review (data branch only)
+on:
+  schedule:
+    - cron: '50 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hava360-noaa-review.yml']
+permissions:
+  contents: write
+concurrency:
+  group: hava360-noaa-review-writer
+  cancel-in-progress: false
+jobs:
+  review-only:
+    if: ${{ github.repository == 'mustafadurmaz381-boop/Hava360' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.event.repository.fork == false && github.event.repository.private == false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - name: Checkout dedicated data review branch only
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: hava360-noaa-review
+          fetch-depth: 1
+          persist-credentials: true
+      - name: Verify clean branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git branch --show-current)" = hava360-noaa-review
+          test -z "$(git status --porcelain)"
+          test -f data/noaa-review/state.json
+      - name: Reserve hourly check and persist before network
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          state="$(python3 scripts/noaa-review/hourly.py plan --temp "$RUNNER_TEMP/noaa-review")"
+          printf 'state=%s\n' "$state" >> "$GITHUB_OUTPUT"
+          python3 scripts/noaa-review/commit_review.py
+      - name: Preflight bounded index once and persist reservation
+        if: steps.plan.outputs.state == 'probe_reserved'
+        id: probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          state="$(python3 scripts/noaa-review/hourly.py probe --temp "$RUNNER_TEMP/noaa-review" --allow-network-review)"
+          printf 'state=%s\n' "$state" >> "$GITHUB_OUTPUT"
+          python3 scripts/noaa-review/commit_review.py
+      - name: Install pinned decoder only for reserved batch
+        if: steps.probe.outputs.state == 'batch_reserved'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/noaa-venv"
+          "$RUNNER_TEMP/noaa-venv/bin/python" -m pip --isolated install --only-binary=:all: --require-hashes --no-cache-dir -r scripts/noaa-review/requirements-lock.txt
+      - name: Collect exact ranges and publish review-only data
+        if: steps.probe.outputs.state == 'batch_reserved'
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/noaa-venv/bin/python" scripts/noaa-review/hourly.py batch --temp "$RUNNER_TEMP/noaa-review" --allow-network-review
+          python3 scripts/noaa-review/commit_review.py
+      - name: Remove ephemeral index and virtualenv
+        if: always()
+        shell: bash
+        run: |
+          rm -rf -- "$RUNNER_TEMP/noaa-review" "$RUNNER_TEMP/noaa-venv"
