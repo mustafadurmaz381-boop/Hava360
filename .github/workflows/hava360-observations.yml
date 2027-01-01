@@ -23,7 +23,7 @@ jobs:
           ref: hava360-observation-review
           fetch-depth: 1
       - name: Install pinned parquet converter dependency
-        run: python -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: pyarrow==25.0.1
+        run: 'python -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: pyarrow==25.0.1'
       - name: Read public observation files and generate fresh Türkiye data
         run: python scripts/refresh_observations.py --output data/observations-tr.json
       - name: Update only review data branch
