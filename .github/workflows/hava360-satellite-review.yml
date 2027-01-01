@@ -1,7 +1,7 @@
-name: Hava360 NASA satellite daily review (data branch only)
+name: Hava360 NASA satellite 6-hour review (data branch only)
 on:
   schedule:
-    - cron: '10 18 * * *'
+    - cron: '10 0,6,12,18 * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -25,7 +25,7 @@ jobs:
         with:
           ref: hava360-satellite-review
           fetch-depth: 1
-      - name: Reserve daily operation before external requests
+      - name: Reserve six-hour operation before external requests
         id: plan
         shell: bash
         run: |
@@ -36,7 +36,7 @@ jobs:
           echo "state=$state" >> "$GITHUB_OUTPUT"
           git add -- data/satellite-review/state.json
           if ! git diff --cached --quiet; then
-            git -c user.name='Hava360 weather review' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Reserve satellite review daily check'
+            git -c user.name='Hava360 weather review' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Reserve satellite review six-hour check'
             git push origin HEAD:refs/heads/hava360-satellite-review
           fi
       - name: Install hash-pinned image decoder
