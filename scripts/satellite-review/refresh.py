@@ -13,6 +13,11 @@ def stamp(s):return dt.datetime.fromisoformat(s.replace('Z','+00:00'))
 def read(p):return json.loads(p.read_text())
 def write(p,d):
  p.parent.mkdir(parents=True,exist_ok=True);t=p.with_suffix(p.suffix+'.tmp');t.write_text(json.dumps(d,ensure_ascii=False,sort_keys=True,separators=(',',':'))+'\n');os.replace(t,p)
+def slot(now):return now.replace(hour=(now.hour//6)*6,minute=0,second=0,microsecond=0).strftime("%Y-%m-%dT%H:00Z")
+def state_slot(d):
+ if isinstance(d.get("slot"),str):return d["slot"]
+ t=d.get("checkedAt") or d.get("reservedAt")
+ return slot(stamp(t)) if t else ""
 def state():
  d=read(DATA/'state.json')
  if d.get('version')!=1 or d.get('phase') not in ['idle','reserved','done','hold'] or not isinstance(d.get('day'),str):raise Hold('invalid_state')
@@ -20,9 +25,9 @@ def state():
 def plan(now=None):
  now=now or utc();d=state();day=now.date().isoformat()
  if d['phase']=='hold':return 'hold'
- if d['day']>=day:return 'skip'
+ if state_slot(d)>=slot(now):return 'skip'
  if len(list((DATA/'objects').glob('*.png')))>=MAX_OBJECTS-16:return 'hold'
- write(DATA/'state.json',{'version':1,'day':day,'phase':'reserved','reservedAt':iso(now)})
+ write(DATA/'state.json',{'version':1,'day':day,'slot':slot(now),'phase':'reserved','reservedAt':iso(now)})
  return 'reserved'
 class Budget:
  def __init__(self):self.calls=0;self.bytes=0
@@ -82,7 +87,7 @@ def valid_entry(e,region,kind,now):
  except Exception:return False
 def collect(now=None,budget=None):
  now=now or utc();d=state();budget=budget or Budget()
- if d['phase']!='reserved' or d['day']!=now.date().isoformat() or not 0<=(now-stamp(d['reservedAt'])).total_seconds()<1800:raise Hold('no_reservation')
+ if d['phase']!='reserved' or state_slot(d)!=slot(now) or not 0<=(now-stamp(d['reservedAt'])).total_seconds()<1800:raise Hold('no_reservation')
  masks=read(HERE/'masks.json');prev=read(DATA/'manifest.json');old={(x.get('region'),x.get('kind')):x for x in prev.get('entries',[]) if isinstance(x,dict)};out=[];errors=[]
  try:
   dates=defaults(budget.get({'SERVICE':'WMS','REQUEST':'GetCapabilities','VERSION':'1.3.0'},4*1024*1024),now.date())
@@ -110,11 +115,11 @@ def collect(now=None,budget=None):
     else:errors.append(reg+':'+kind)
   # Never publish a partial/corrupt snapshot as complete. Per-region missing entries are explicitly listed.
   write(DATA/'manifest.json',{'version':1,'provider':'NASA GIBS','reviewOnly':True,'checkedAt':iso(now),'entries':out,'missing':errors})
-  write(DATA/'state.json',{'version':1,'day':d['day'],'phase':'done','checkedAt':iso(now),'calls':budget.calls,'bytes':budget.bytes,'available':len(out)})
+  write(DATA/'state.json',{'version':1,'day':d['day'],'slot':slot(now),'phase':'done','checkedAt':iso(now),'calls':budget.calls,'bytes':budget.bytes,'available':len(out)})
   return 'done'
  except Hold as ex:
-  write(DATA/'state.json',{'version':1,'day':d['day'],'phase':'hold','checkedAt':iso(now),'reason':str(ex),'calls':budget.calls,'bytes':budget.bytes});return 'hold'
+  write(DATA/'state.json',{'version':1,'day':d['day'],'slot':slot(now),'phase':'hold','checkedAt':iso(now),'reason':str(ex),'calls':budget.calls,'bytes':budget.bytes});return 'hold'
  except Exception:
-  write(DATA/'state.json',{'version':1,'day':d['day'],'phase':'done','checkedAt':iso(now),'reason':'source_unavailable','calls':budget.calls,'bytes':budget.bytes});return 'unavailable'
+  write(DATA/'state.json',{'version':1,'day':d['day'],'slot':slot(now),'phase':'done','checkedAt':iso(now),'reason':'source_unavailable','calls':budget.calls,'bytes':budget.bytes});return 'unavailable'
 if __name__=='__main__':
  parser=argparse.ArgumentParser();parser.add_argument('command',choices=['plan','collect']);args=parser.parse_args();print(plan() if args.command=='plan' else collect())
