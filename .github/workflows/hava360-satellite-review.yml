@@ -1,0 +1,64 @@
+name: Hava360 NASA satellite daily review (data branch only)
+on:
+  schedule:
+    - cron: '10 18 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hava360-satellite-review.yml']
+permissions:
+  contents: write
+concurrency:
+  group: hava360-satellite-review-writer
+  cancel-in-progress: false
+jobs:
+  review-only:
+    if: ${{ github.repository == 'mustafadurmaz381-boop/Hava360' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && github.event.repository.fork == false && github.event.repository.private == false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - name: Checkout isolated public weather imagery data branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: hava360-satellite-review
+          fetch-depth: 1
+      - name: Reserve daily operation before external requests
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git branch --show-current)" = hava360-satellite-review
+          test -z "$(git status --porcelain)"
+          state="$(python3 scripts/satellite-review/refresh.py plan)"
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          git add -- data/satellite-review/state.json
+          if ! git diff --cached --quiet; then
+            git -c user.name='Hava360 weather review' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Reserve satellite review daily check'
+            git push origin HEAD:refs/heads/hava360-satellite-review
+          fi
+      - name: Install hash-pinned image decoder
+        if: steps.plan.outputs.state == 'reserved'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/satellite-venv"
+          "$RUNNER_TEMP/satellite-venv/bin/python" -m pip --isolated install --only-binary=:all: --require-hashes --no-cache-dir -r scripts/satellite-review/requirements-lock.txt
+      - name: Fetch new dated imagery within request and byte caps
+        if: steps.plan.outputs.state == 'reserved'
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/satellite-venv/bin/python" scripts/satellite-review/refresh.py collect
+          test "$(git branch --show-current)" = hava360-satellite-review
+          git add -- data/satellite-review/state.json data/satellite-review/manifest.json
+          if test -d data/satellite-review/objects; then git add -- data/satellite-review/objects; fi
+          git diff --cached --name-only | while IFS= read -r f; do
+            [[ "$f" == data/satellite-review/state.json || "$f" == data/satellite-review/manifest.json || "$f" =~ ^data/satellite-review/objects/[a-f0-9]{64}\.png$ ]] || exit 1
+          done
+          if ! git diff --cached --quiet; then
+            git -c user.name='Hava360 weather review' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Publish verified dated satellite review imagery'
+            git push origin HEAD:refs/heads/hava360-satellite-review
+          fi
