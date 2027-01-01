@@ -1,0 +1,39 @@
+name: Hava360 observation review refresh
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hava360-observations.yml']
+permissions:
+  contents: write
+concurrency:
+  group: hava360-observation-review
+  cancel-in-progress: false
+jobs:
+  refresh-review-only:
+    if: ${{ github.event.repository.private == false && github.repository == 'mustafadurmaz381-boop/Hava360' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Checkout dedicated data review branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: hava360-observation-review
+          fetch-depth: 1
+      - name: Install pinned parquet converter dependency
+        run: python -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: pyarrow==25.0.1
+      - name: Read public observation files and generate fresh Türkiye data
+        run: python scripts/refresh_observations.py --output data/observations-tr.json
+      - name: Update only review data branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git branch --show-current)" = "hava360-observation-review"
+          git config user.name "hava360-observation-review"
+          git config user.email "actions@users.noreply.github.com"
+          git add -- data/observations-tr.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Refresh Türkiye DWD observation review feed"
+          git push origin HEAD:refs/heads/hava360-observation-review
